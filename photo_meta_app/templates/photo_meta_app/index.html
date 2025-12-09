@@ -1,0 +1,13 @@
+{% extends 'photo_meta_app/base.html' %}
+{% block content %}
+  <h2>Список данных</h2>
+  <p>
+    <a href="?source=files">Показать файлы</a> |
+    <a href="?source=db">Показать базу данных ({{ db_count }})</a>
+  </p>
+  {% if source == 'db' %}
+    <a href="{% url 'photo_meta_app:db_list' %}">Открыть записи в БД</a>
+  {% else %}
+    {% include 'photo_meta_app/_files_list.html' %}
+  {% endif %}
+{% endblock %}

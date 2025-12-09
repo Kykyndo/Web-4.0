@@ -1,0 +1,61 @@
+{% extends 'photo_meta_app/base.html' %}
+{% block content %}
+  <h2>Записи в базе данных</h2>
+  <p>Поиск (AJAX): <input id="q" type="text" placeholder="поиск по текстовым полям"/></p>
+  <div id="results">
+    {% for e in entries %}
+      <div class="entry" data-id="{{ e.id }}">
+        <strong>{{ e.title }}</strong> — {{ e.photographer }} — {{ e.date_taken }} 
+        <a href="{% url 'photo_meta_app:db_edit' e.id %}">Редактировать</a>
+        <button class="del" data-id="{{ e.id }}">Удалить</button>
+        <div>Теги: {{ e.tags }}</div>
+      </div>
+    {% endfor %}
+  </div>
+  <script>
+    function render(results){
+      const cont = document.getElementById('results');
+      cont.innerHTML = '';
+      results.forEach(function(r){
+        const div = document.createElement('div');
+        div.className='entry';
+        div.innerHTML = '<strong>'+r.title+'</strong> — '+(r.photographer||'')+' — '+(r.date_taken||'')+
+          ' <a href="/photo_meta_app/db/edit/'+r.id+'/">Редактировать</a> '+
+          '<button class="del" data-id="'+r.id+'">Удалить</button>'+
+          '<div>Теги: '+(r.tags||'')+'</div>';
+        cont.appendChild(div);
+      });
+      attachDelete();
+    }
+    function attachDelete(){
+      document.querySelectorAll('.del').forEach(function(btn){
+        btn.onclick = function(){
+          if(!confirm('Удалить запись?')) return;
+          const id = this.dataset.id;
+          fetch('/photo_meta_app/db/delete/'+id+'/', {method:'POST', headers:{'X-CSRFToken': getCookie('csrftoken')}})
+            .then(r=>r.json()).then(j=>{ if(j.ok) { this.closest('.entry').remove(); }});
+        };
+      });
+    }
+    function getCookie(name) {
+      let cookieValue = null;
+      if (document.cookie && document.cookie !== '') {
+        const cookies = document.cookie.split(';');
+        for (let i = 0; i < cookies.length; i++) {
+          const cookie = cookies[i].trim();
+          if (cookie.substring(0, name.length + 1) === (name + '=')) {
+            cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+            break;
+          }
+        }
+      }
+      return cookieValue;
+    }
+    document.getElementById('q').addEventListener('input', function(){
+      const v = this.value;
+      fetch('/photo_meta_app/db/search/?q='+encodeURIComponent(v))
+        .then(r=>r.json()).then(j=> render(j.results));
+    });
+    attachDelete();
+  </script>
+{% endblock %}

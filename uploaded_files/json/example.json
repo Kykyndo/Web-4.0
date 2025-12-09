@@ -1,0 +1,14 @@
+{
+  "title": "Пример фотографии",
+  "photographer": "Иван Иванов",
+  "date_taken": "2023-05-01",
+  "location": "Москва",
+  "tags": [
+    "пейзаж",
+    "лето"
+  ],
+  "camera": "Canon EOS",
+  "resolution": "4000x3000",
+  "license": "CC-BY",
+  "source_url": "https://example.com/photo"
+}
