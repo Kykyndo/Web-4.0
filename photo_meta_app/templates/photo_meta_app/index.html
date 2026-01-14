@@ -1,13 +1,67 @@
 {% extends 'photo_meta_app/base.html' %}
 {% block content %}
-  <h2>Список данных</h2>
-  <p>
-    <a href="?source=files">Показать файлы</a> |
-    <a href="?source=db">Показать базу данных ({{ db_count }})</a>
-  </p>
-  {% if source == 'db' %}
-    <a href="{% url 'photo_meta_app:db_list' %}">Открыть записи в БД</a>
+  <h2>Просмотр: {{ source|default:'file' }}</h2>
+  {% if source == 'file' %}
+    {% with files=files %}
+      <h3>JSON</h3>
+      {% if files.json %}
+        <ul>{% for f in files.json %}<li><a href="#">{{ f.name }}</a></li>{% endfor %}</ul>
+      {% else %}<p>Нет JSON файлов</p>{% endif %}
+      <h3>XML</h3>
+      {% if files.xml %}
+        <ul>{% for f in files.xml %}<li><a href="#">{{ f.name }}</a></li>{% endfor %}</ul>
+      {% else %}<p>Нет XML файлов</p>{% endif %}
+    {% endwith %}
   {% else %}
-    {% include 'photo_meta_app/_files_list.html' %}
+    <h3>Данные из БД</h3>
+    <label>Поиск (AJAX): <input type="search" id="ajax-search" placeholder="введите текст"></label>
+    <div id="search-results"></div>
+    <table>
+      <thead><tr><th>Название</th><th>Автор</th><th>Дата</th><th>Теги</th><th>Действия</th></tr></thead>
+      <tbody>
+      {% for item in page_obj %}
+        <tr id="row-{{ item.id }}">
+          <td>{{ item.title }}</td>
+          <td>{{ item.photographer }}</td>
+          <td>{{ item.date_taken }}</td>
+          <td>{{ item.tags }}</td>
+          <td>
+            <a href="{% url 'photo_meta_app:edit_record' item.id %}">Редактировать</a>
+            <button onclick="deleteRecord({{ item.id }})">Удалить</button>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div>{% if page_obj.has_previous %}<a href="?source=db&page={{ page_obj.previous_page_number }}">« назад</a>{% endif %}{% if page_obj.has_next %}<a href="?source=db&page={{ page_obj.next_page_number }}">вперёд »</a>{% endif %}</div>
+    <script>
+    const searchInput = document.getElementById('ajax-search');
+    const resultsDiv = document.getElementById('search-results');
+    let timeout = null;
+    searchInput.addEventListener('input', function(){
+        clearTimeout(timeout);
+        timeout = setTimeout(()=> {
+            const q = searchInput.value.trim();
+            if(!q){ resultsDiv.innerHTML=''; return; }
+            fetch('{% url "photo_meta_app:ajax_search" %}?q='+encodeURIComponent(q))
+              .then(r=>r.json())
+              .then(data=>{
+                 resultsDiv.innerHTML = '<ul>' + data.results.map(i=>`<li>${i.title} — ${i.photographer} — ${i.date_taken} <a href="/edit/${i.id}/">Редактировать</a></li>`).join('') + '</ul>';
+              });
+        }, 300);
+    });
+    function deleteRecord(id){
+        if(!confirm('Удалить запись?')) return;
+        fetch('{% url "photo_meta_app:delete_record" 0 %}'.replace('/0/','/'+id+'/'), {
+            method: 'POST',
+            headers: {'X-CSRFToken': CSRF_TOKEN}
+        }).then(r=>r.json()).then(j=>{
+            if(j.ok){
+                const row = document.getElementById('row-'+id);
+                if(row) row.remove();
+            }
+        });
+    }
+    </script>
   {% endif %}
 {% endblock %}

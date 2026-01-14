@@ -5,18 +5,34 @@
   <title>Метаданные фотографий</title>
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/water.css@2/out/water.css">
+  <script>
+  function getCookie(name) {
+      let cookieValue = null;
+      if (document.cookie && document.cookie !== '') {
+          const cookies = document.cookie.split(';');
+          for (let i = 0; i < cookies.length; i++) {
+              const cookie = cookies[i].trim();
+              if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                  cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                  break;
+              }
+          }
+      }
+      return cookieValue;
+  }
+  const CSRF_TOKEN = getCookie('csrftoken');
+  </script>
 </head>
 <body>
   <header>
     <h1>Метаданные о фотографиях</h1>
     <nav>
-      <a href="{% url 'photo_meta_app:index' %}">Главная</a> |
-      <a href="{% url 'photo_meta_app:add_metadata' %}">Добавить метаданные</a> |
-      <a href="{% url 'photo_meta_app:upload_file' %}">Загрузить файл (JSON/XML)</a>
+      <a href="{% url 'photo_meta_app:index' %}?source=file">Файлы</a> |
+      <a href="{% url 'photo_meta_app:index' %}?source=db">База данных</a> |
+      <a href="{% url 'photo_meta_app:add_metadata' %}">Добавить</a>
     </nav>
     <hr>
   </header>
-
   {% if messages %}
     <section>
       {% for message in messages %}
@@ -24,14 +40,8 @@
       {% endfor %}
     </section>
   {% endif %}
-
   <main>
     {% block content %}{% endblock %}
   </main>
-
-  <footer>
-    <hr>
-    <small>Генерируемые файлы сохраняются в папке <code>uploaded_files/json</code> и <code>uploaded_files/xml</code></small>
-  </footer>
 </body>
 </html>

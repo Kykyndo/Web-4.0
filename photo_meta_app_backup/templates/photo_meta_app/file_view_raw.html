@@ -1,6 +1,0 @@
-{% extends 'photo_meta_app/base.html' %}
-{% block content %}
-  <h2>Сырой просмотр файла: {{ filename }}</h2>
-  <pre style="white-space: pre-wrap; word-break: break-word;">{{ text }}</pre>
-  <a href="{% url 'photo_meta_app:index' %}">Назад</a>
-{% endblock %}

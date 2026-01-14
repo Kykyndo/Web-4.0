@@ -1,131 +1,129 @@
-
 import os
 from django.shortcuts import render, redirect, get_object_or_404
-from django.conf import settings
 from django.contrib import messages
-from django.http import HttpResponse, Http404, JsonResponse
+from django.http import JsonResponse, Http404
 from .forms import PhotoMetaForm
 from . import utils
 from .models import PhotoMeta
 from django.views.decorators.http import require_POST
-from django.core import serializers
-
+from django.core.paginator import Paginator
+import json
 def index(request):
-    #Allow choosing source: 'files' or 'db'
-    source = request.GET.get('source', 'files')
-    files = utils.list_all_files()
-    db_count = PhotoMeta.objects.count()
-    return render(request, 'photo_meta_app/index.html', {'files': files, 'db_count': db_count, 'source': source})
-
-def upload_file(request):
-    if request.method == "POST":
-        uploaded_file = request.FILES.get("file")
-        return render(request, "upload_success.html", {"file": uploaded_file})
-    return render(request, "upload.html")
-
+    source = request.GET.get('source', 'file')
+    context = {'source': source}
+    if source == 'file':
+        context['files'] = utils.list_all_files()
+    else:
+        qs = PhotoMeta.objects.all().order_by('-created_at')
+        paginator = Paginator(qs, 20)
+        page = request.GET.get('page',1)
+        context['page_obj'] = paginator.get_page(page)
+    return render(request, 'photo_meta_app/index.html', context)
 def add_metadata(request):
     if request.method == 'POST':
-        form = PhotoMetaForm(request.POST)
+        form = PhotoMetaForm(request.POST, request.FILES)
         if form.is_valid():
-            data = {k: form.cleaned_data.get(k) for k in ['title','photographer','date_taken','location','tags','camera','resolution','license','source_url']}
-            storage = form.cleaned_data.get('storage')
-            if storage == 'db':
-                # check duplicates: same title + photographer + date_taken
-                exists = PhotoMeta.objects.filter(title__iexact=data['title'])
-                if data.get('photographer'):
-                    exists = exists.filter(photographer__iexact=data['photographer'])
-                if data.get('date_taken'):
-                    exists = exists.filter(date_taken=data['date_taken'])
-                if exists.exists():
-                    messages.warning(request, 'Запись уже присутствует в базе — запись не добавлена.')
+            data = form.cleaned_data.copy()
+            photo = data.pop('photo_file', None)
+            if photo:
+                size_bytes = photo.size
+                if size_bytes < 1024:
+                    size_str = f"{size_bytes} байт"
+                elif size_bytes < 1024*1024:
+                    size_str = f"{size_bytes/1024:.1f} КБ"
                 else:
-                    PhotoMeta.objects.create(**{k:v for k,v in data.items() if v not in [None,'']})
-                    messages.success(request, 'Данные сохранены в базе данных.')
-                return redirect('photo_meta_app:add_metadata')
+                    size_str = f"{size_bytes/(1024*1024):.1f} МБ"
+                data['file_size'] = size_str
+                data['photo_name'] = photo.name
             else:
-                # save to file using existing utils
-                fmt = form.cleaned_data.get('export_format') or 'json'
-                fname = utils.save_dict_to_file(data, fmt=fmt)
-                messages.success(request, f'Данные сохранены в файл: {fname}')
-                return redirect('photo_meta_app:add_metadata')
+                data['file_size']=''
+                data['photo_name']=''
+            tags = data.get('tags') or ''
+            tags_list = [t.strip() for t in tags.split(',') if t.strip()]
+            data['tags'] = tags_list
+            if data.get('date_taken'):
+                data['date_taken'] = data['date_taken'].isoformat()
+            dest = data.pop('save_destination','file')
+            if dest == 'file':
+                fmt = data.pop('export_format','json')
+                if fmt == 'json':
+                    path = utils.save_dict_as_json(data)
+                else:
+                    path = utils.save_dict_as_xml(data)
+                messages.success(request, f'Сохранено в файл: {os.path.basename(path)}')
+                return redirect('photo_meta_app:index')
+            else:
+                title = data.get('title')
+                photographer = data.get('photographer') or ''
+                date_taken = data.get('date_taken') or None
+                exists = PhotoMeta.objects.filter(title=title, photographer=photographer, date_taken=date_taken).exists()
+                if exists:
+                    messages.info(request, 'Запись уже существует в базе (дубликат), не добавлено.')
+                    return redirect('photo_meta_app:index')
+                pm = PhotoMeta.objects.create(
+                    title=title,
+                    photographer=photographer,
+                    date_taken=date_taken if date_taken else None,
+                    location=data.get('location') or '',
+                    tags=','.join(tags_list),
+                    camera=data.get('camera') or '',
+                    resolution=data.get('resolution') or '',
+                    license=data.get('license') or '',
+                    source_url=data.get('source_url') or '',
+                    file_size=data.get('file_size') or '',
+                    photo_name=data.get('photo_name') or ''
+                )
+                messages.success(request, 'Сохранено в базу данных.')
+                return redirect('photo_meta_app:index')
+        else:
+            messages.error(request, 'Проверьте правильность формы')
     else:
         form = PhotoMetaForm()
     return render(request, 'photo_meta_app/add_metadata.html', {'form': form})
-
-def view_file(request, filename):
-    # existing behavior: show file content
-    data = utils.read_file_content(filename)
-    if data is None:
-        raise Http404('Файл не найден')
-    return render(request, 'photo_meta_app/file_view.html', {'filename': filename, 'data': data})
-
-def db_list(request):
-    # show DB entries with search box (AJAX)
-    entries = PhotoMeta.objects.all().order_by('-created')[:50]
-    return render(request, 'photo_meta_app/db_list.html', {'entries': entries})
-
-def db_search(request):
+def ajax_search(request):
     q = request.GET.get('q','').strip()
+    if not q:
+        return JsonResponse({'results':[]})
+    qs = PhotoMeta.objects.filter(
+        (PhotoMeta.objects.model.objects.none())  # placeholder to avoid NameError
+    )
+    # proper filter:
+    qs = PhotoMeta.objects.filter(title__icontains=q) | PhotoMeta.objects.filter(photographer__icontains=q) | PhotoMeta.objects.filter(tags__icontains=q)
+    qs = qs.order_by('-created_at')[:50]
     results = []
-    if q:
-        qs = PhotoMeta.objects.filter(
-            models.Q(title__icontains=q) |
-            models.Q(photographer__icontains=q) |
-            models.Q(location__icontains=q) |
-            models.Q(tags__icontains=q) |
-            models.Q(camera__icontains=q)
-        ).order_by('-created')[:100]
-    else:
-        qs = PhotoMeta.objects.all().order_by('-created')[:100]
-    for e in qs:
+    for obj in qs:
         results.append({
-            'id': e.id,
-            'title': e.title,
-            'photographer': e.photographer,
-            'date_taken': e.date_taken.isoformat() if e.date_taken else '',
-            'location': e.location,
-            'tags': e.tags,
-            'camera': e.camera,
+            'id': obj.id,
+            'title': obj.title,
+            'photographer': obj.photographer,
+            'date_taken': obj.date_taken.isoformat() if obj.date_taken else '',
+            'tags': obj.tags,
         })
     return JsonResponse({'results': results})
-
-def db_edit(request, pk):
+def edit_record(request, pk):
     obj = get_object_or_404(PhotoMeta, pk=pk)
+    from django.forms import ModelForm
+    class PMForm(ModelForm):
+        class Meta:
+            model = PhotoMeta
+            fields = ['title','photographer','date_taken','location','tags','camera','resolution','license','source_url','file_size','photo_name']
     if request.method == 'POST':
-        form = PhotoMetaForm(request.POST)
+        form = PMForm(request.POST, instance=obj)
         if form.is_valid():
-            # validate logically (example: resolution must be WIDTHxHEIGHT)
-            res = form.cleaned_data.get('resolution') or ''
-            if res and 'x' in res:
-                parts = res.split('x')
-                try:
-                    w = int(parts[0]); h = int(parts[1])
-                    # ok
-                except Exception:
-                    form.add_error('resolution', 'Разрешение должно быть в формате WIDTHxHEIGHT, числа.')
-            if not form.errors:
-                for field in ['title','photographer','date_taken','location','tags','camera','resolution','license','source_url']:
-                    setattr(obj, field, form.cleaned_data.get(field))
-                # duplicate check excluding self
-                exists = PhotoMeta.objects.filter(title__iexact=obj.title).exclude(pk=obj.pk)
-                if obj.photographer:
-                    exists = exists.filter(photographer__iexact=obj.photographer)
-                if obj.date_taken:
-                    exists = exists.filter(date_taken=obj.date_taken)
-                if exists.exists():
-                    messages.warning(request, 'Ещё одна запись с такими же ключевыми полями уже существует — изменения не сохранены.')
-                else:
-                    obj.save()
-                    messages.success(request, 'Изменения сохранены.')
-                    return redirect('photo_meta_app:db_list')
+            try:
+                form.save()
+                messages.success(request, 'Изменения сохранены')
+                return redirect('photo_meta_app:index')
+            except Exception as e:
+                messages.error(request, 'Ошибка при сохранении: '+str(e))
+        else:
+            messages.error(request, 'Проверьте значения')
     else:
-        initial = {f:getattr(obj,f) for f in ['title','photographer','date_taken','location','tags','camera','resolution','license','source_url']}
-        form = PhotoMetaForm(initial=initial)
-    return render(request, 'photo_meta_app/db_edit.html', {'form': form, 'obj': obj})
-
+        form = PMForm(instance=obj)
+    return render(request, 'photo_meta_app/edit.html', {'form': form, 'obj': obj})
+from django.views.decorators.http import require_POST
 @require_POST
-def delete_photo(request, pk):
+def delete_record(request, pk):
     obj = get_object_or_404(PhotoMeta, pk=pk)
     obj.delete()
-    messages.success(request, "Metadata deleted.")
-    return redirect('index')
+    return JsonResponse({'ok': True})
